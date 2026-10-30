@@ -2,7 +2,7 @@
 
 MCP server for the HighLevel (GoHighLevel) REST API. Every endpoint in the official OpenAPI spec is reachable (576 operations in the stable set, 627 in v3), plus 28 typed tools for the everyday work: contacts, conversations, calendars, opportunities, and location setup data.
 
-Built on `@modelcontextprotocol/server` v2. Runs over stdio (default) or Streamable HTTP.
+Built on `@modelcontextprotocol/server` v2. Runs as a hosted Streamable HTTP service (Docker image included) or over stdio for local MCP clients.
 
 ## How it works
 
@@ -17,17 +17,11 @@ Built on `@modelcontextprotocol/server` v2. Runs over stdio (default) or Streama
 
 The typed tools wrap the same engine with proper input schemas: `ghl_search_contacts`, `ghl_get_contact`, `ghl_create_contact`, `ghl_update_contact`, `ghl_add_contact_tags`, `ghl_remove_contact_tags`, `ghl_get_contact_notes`, `ghl_add_contact_note`, `ghl_get_contact_tasks`, `ghl_create_contact_task`, `ghl_add_contact_to_workflow`, `ghl_search_conversations`, `ghl_get_messages`, `ghl_send_message`, `ghl_list_calendars`, `ghl_get_free_slots`, `ghl_list_calendar_events`, `ghl_get_contact_appointments`, `ghl_create_appointment`, `ghl_list_pipelines`, `ghl_search_opportunities`, `ghl_create_opportunity`, `ghl_update_opportunity`, `ghl_get_location`, `ghl_list_tags`, `ghl_list_custom_fields`, `ghl_list_users`, `ghl_list_workflows`.
 
-## Setup
+## Credentials
 
-```bash
-npm install
-npm run build
-npm run smoke        # offline self-check; add GHL_API_KEY + GHL_LOCATION_ID for two live read calls
-```
+Get a token: in the HighLevel sub-account, Settings > Private Integrations > create one and tick the scopes you need (contacts, conversations/message, calendars, opportunities, locations, users, workflows at minimum for the typed tools). The token starts with `pit-`. An OAuth access token works too.
 
-Get a token: in the sub-account, Settings > Private Integrations > create one and tick the scopes you need (contacts, conversations/message, calendars, opportunities, locations, users, workflows at minimum for the typed tools). The token starts with `pit-`. An OAuth access token works too.
-
-### Environment
+## Configuration
 
 | Var | Required | Notes |
 |---|---|---|
@@ -37,38 +31,78 @@ Get a token: in the sub-account, Settings > Private Integrations > create one an
 | `GHL_API_VERSION` | no | `stable` (default, Version `2021-07-28`) or `v3` (Version `v3`) |
 | `GHL_CONFIRM_DESTRUCTIVE` | no | Default `true`: DELETE/remove/cancel operations refuse to run unless `confirm=true` |
 | `TRANSPORT` | no | `stdio` (default) or `http` |
-| `PORT` | no | HTTP port, default 3000 |
+| `HOST` | http | Bind address. `127.0.0.1` default; `0.0.0.0` in a container or behind a proxy |
+| `PORT` | http | Default `3000` |
+| `ALLOWED_HOSTS` | http | Comma-separated hostnames the server is reached at when `HOST` is not localhost (DNS-rebinding protection) |
+| `MCP_BEARER_TOKEN` | http | Shared secret clients send as `Authorization: Bearer <token>`. Required for any non-local deployment |
 
-### Claude Desktop / Claude Code (stdio)
+See `.env.example`.
+
+## Deploy as a web service
+
+### Docker
+
+```bash
+docker build -t ghl-mcp-server .
+docker run -d --name ghl-mcp -p 3000:3000 \
+  -e GHL_API_KEY=pit-... \
+  -e GHL_LOCATION_ID=... \
+  -e MCP_BEARER_TOKEN=$(openssl rand -hex 32) \
+  -e ALLOWED_HOSTS=mcp.example.com \
+  ghl-mcp-server
+```
+
+The image sets `TRANSPORT=http HOST=0.0.0.0 PORT=3000`, runs as a non-root user, and exposes `GET /health` for load balancers. Put TLS in front of it (Caddy, nginx, your platform's ingress). Any container platform that runs a Dockerfile works: Fly.io, Railway, Render, Cloud Run, ECS, a plain VPS.
+
+### Without Docker
+
+```bash
+npm ci && npm run build
+TRANSPORT=http HOST=0.0.0.0 PORT=3000 MCP_BEARER_TOKEN=... ALLOWED_HOSTS=mcp.example.com GHL_API_KEY=pit-... GHL_LOCATION_ID=... node dist/index.js
+```
+
+### Connecting a client
+
+MCP endpoint: `https://mcp.example.com/mcp`, Streamable HTTP, header `Authorization: Bearer <MCP_BEARER_TOKEN>`. Stateless, so it scales horizontally with no sticky sessions.
+
+Claude Code:
+
+```bash
+claude mcp add --transport http ghl https://mcp.example.com/mcp --header "Authorization: Bearer <MCP_BEARER_TOKEN>"
+```
+
+### Auth model
+
+The server holds one HighLevel token. `MCP_BEARER_TOKEN` gates who can use it. For stronger multi-tenant auth, replace the static verifier in `src/index.ts` with JWT verification or token introspection against your identity provider; the `requireBearerAuth` wiring stays the same. Nothing is in front of `/mcp` when `MCP_BEARER_TOKEN` is unset, and the server logs a warning if you bind a public host that way.
+
+### Multiple sub-accounts
+
+One server instance = one token = one default location. For several sub-accounts, run one instance per account (separate containers or separate env files) and give each its own `MCP_BEARER_TOKEN`. That keeps each account's data siloed at the credential level.
+
+## Local use over stdio
+
+For a desktop MCP client that launches the server as a subprocess:
 
 ```json
 {
   "mcpServers": {
     "ghl": {
       "command": "node",
-      "args": ["C:\\Users\\danku\\Documents\\GitHub\\ghl-mcp-server\\dist\\index.js"],
-      "env": {
-        "GHL_API_KEY": "pit-...",
-        "GHL_LOCATION_ID": "..."
-      }
+      "args": ["/path/to/ghl-mcp-server/dist/index.js"],
+      "env": { "GHL_API_KEY": "pit-...", "GHL_LOCATION_ID": "..." }
     }
   }
 }
 ```
 
-Claude Code: `claude mcp add ghl -e GHL_API_KEY=pit-... -e GHL_LOCATION_ID=... -- node C:\Users\danku\Documents\GitHub\ghl-mcp-server\dist\index.js`
-
-### Multiple sub-accounts
-
-One server instance = one token = one default location. For several client sub-accounts, register the server once per account under different names (`ghl-acme`, `ghl-saxon`), each with its own `GHL_API_KEY` and `GHL_LOCATION_ID`. That keeps client data siloed at the credential level.
-
-### HTTP
+## Development
 
 ```bash
-TRANSPORT=http PORT=3000 npm start    # http://127.0.0.1:3000/mcp
+npm install
+npm run build
+npm run smoke        # offline self-check; add GHL_API_KEY + GHL_LOCATION_ID for two live read calls
+npm run dev          # tsx watch, stdio
 ```
-
-Binds to localhost only. Put `requireBearerAuth` in front before exposing it anywhere else.
 
 ## Safety behavior
 
@@ -80,8 +114,8 @@ Binds to localhost only. Put `requireBearerAuth` in front before exposing it any
 ## Updating when HighLevel changes the API
 
 ```bash
-git clone --depth 1 https://github.com/GoHighLevel/highlevel-api-docs /tmp/ghl-docs
-npm run catalog -- /tmp/ghl-docs
+git clone --depth 1 https://github.com/GoHighLevel/highlevel-api-docs ./specs
+npm run catalog -- ./specs
 npm run build
 ```
 
@@ -96,13 +130,14 @@ Nothing else changes. Typed tools look up their operations by id at startup; if 
 ## Layout
 
 ```
-catalog/            generated operation catalogs (stable.json, v3.json)
+catalog/                    generated operation catalogs (stable.json, v3.json)
 scripts/build-catalog.mjs   spec -> catalog generator
-scripts/smoke.ts    self-check client
-src/index.ts        server factory + transport
-src/api.ts          request builder: auth, Version, locationId injection, error mapping
-src/catalog.ts      catalog loading, lookup, search
-src/format.ts       response capping
-src/tools/generic.ts   the 4 catalog tools
-src/tools/curated.ts   the 28 typed tools
+scripts/smoke.ts            self-check client
+src/index.ts                server factory, transports, bearer auth, /health
+src/api.ts                  request builder: auth, Version, locationId injection, error mapping
+src/catalog.ts              catalog loading, lookup, search
+src/format.ts               response capping
+src/tools/generic.ts        the 4 catalog tools
+src/tools/curated.ts        the 28 typed tools
+Dockerfile                  production image (http transport)
 ```
