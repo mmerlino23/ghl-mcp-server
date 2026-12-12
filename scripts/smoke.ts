@@ -59,6 +59,19 @@ assert.ok(textOf(missingPath).includes("contactId"), textOf(missingPath));
 const invalid = await client.callTool({ name: "ghl_search_contacts", arguments: { page_limit: 500 } });
 assert.equal(invalid.isError, true, "page_limit over max should be rejected");
 
+// Read only mode: a second server with GHL_READ_ONLY=true must refuse a send before any network call.
+const roClient = new Client({ name: "smoke-ro", version: "1.0.0" });
+await roClient.connect(new StdioClientTransport({ command: "node", args: ["dist/index.js"], env: { ...env, GHL_API_KEY: "smoke-test-no-key", GHL_READ_ONLY: "true" } }));
+const roSend = await roClient.callTool({ name: "ghl_execute_operation", arguments: { operation_id: "conversations.send-a-new-message", body: { type: "SMS", contactId: "x", message: "x" } } });
+assert.equal(roSend.isError, true, "read only mode must block sends");
+assert.ok(textOf(roSend).includes("Read only mode"), textOf(roSend));
+const roCreate = await roClient.callTool({ name: "ghl_execute_operation", arguments: { operation_id: "contacts.create-contact", body: { firstName: "x" } } });
+assert.ok(roCreate.isError && textOf(roCreate).includes("Read only mode"), textOf(roCreate));
+const roDelete = await roClient.callTool({ name: "ghl_execute_operation", arguments: { operation_id: "contacts.delete-contact", path_params: { contactId: "abc" }, confirm: true } });
+assert.ok(roDelete.isError && textOf(roDelete).includes("Read only mode"), textOf(roDelete));
+await roClient.close();
+console.error("read only checks passed");
+
 if (process.env.GHL_API_KEY && process.env.GHL_LOCATION_ID) {
   const loc = await client.callTool({ name: "ghl_get_location", arguments: {} });
   assert.ok(!loc.isError, `live get_location failed: ${textOf(loc)}`);

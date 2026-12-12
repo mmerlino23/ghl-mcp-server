@@ -1,4 +1,4 @@
-import { API_BASE_URL, API_KEY, DEFAULT_COMPANY_ID, DEFAULT_LOCATION_ID, REQUEST_TIMEOUT_MS } from "./config.js";
+import { API_BASE_URL, API_KEY, DEFAULT_COMPANY_ID, DEFAULT_LOCATION_ID, READ_ONLY, REQUEST_TIMEOUT_MS } from "./config.js";
 import type { Operation } from "./catalog.js";
 
 export type Primitive = string | number | boolean;
@@ -57,9 +57,18 @@ function extractMessage(body: unknown): string {
 const LOCATION_PARAM_NAMES = new Set(["locationId", "location_id"]);
 const COMPANY_PARAM_NAMES = new Set(["companyId", "company_id"]);
 
+/** True when an operation only reads: GET, or a POST whose path is a search endpoint. */
+export function isReadOperation(op: Operation): boolean {
+  if (op.method === "GET") return true;
+  return op.method === "POST" && /\/search(\/|$)/.test(op.path);
+}
+
 /** Builds URL, injects defaults for locationId/companyId, sets Version header, performs the request. */
 export async function executeOperation({ op, pathParams = {}, queryParams = {}, body, headers = {}, signal }: ExecuteInput): Promise<ExecuteResult> {
   if (!API_KEY) throw new Error("GHL_API_KEY is not set. Add a Private Integration token to the server environment.");
+  if (READ_ONLY && !isReadOperation(op)) {
+    throw new Error(`Read only mode (GHL_READ_ONLY=true): ${op.id} (${op.method} ${op.path}) changes data or sends something, so it was blocked. Nothing was sent.`);
+  }
 
   // Path params
   let path = op.path;
