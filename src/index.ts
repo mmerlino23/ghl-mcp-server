@@ -17,7 +17,7 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer, OAuthError, OAuthErrorCode, type AuthInfo, type OAuthTokenVerifier } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { catalog } from "./catalog.js";
-import { API_KEY, CATALOG_SET, DEFAULT_LOCATION_ID } from "./config.js";
+import { API_KEY, CATALOG_SET, DEFAULT_LOCATION_ID, READ_ONLY } from "./config.js";
 import { registerCuratedTools } from "./tools/curated.js";
 import { registerGenericTools } from "./tools/generic.js";
 
@@ -28,7 +28,7 @@ function createServer(): McpServer {
   const server = new McpServer(
     { name: "ghl-mcp-server", version: "1.0.0" },
     {
-      instructions: `HighLevel (GoHighLevel) API. Catalog set "${CATALOG_SET}" with ${catalog.operations.length} operations. Use the typed ghl_* tools when one fits; otherwise ghl_search_operations -> ghl_describe_operation -> ghl_execute_operation. Destructive operations need confirm=true. Messages sent with ghl_send_message reach real people; confirm with the user first.`
+      instructions: `HighLevel (GoHighLevel) API. Catalog set "${CATALOG_SET}" with ${catalog.operations.length} operations. Use the typed ghl_* tools when one fits; otherwise ghl_search_operations -> ghl_describe_operation -> ghl_execute_operation. Destructive operations need confirm=true. Messages sent with ghl_send_message reach real people; confirm with the user first.${READ_ONLY ? " READ ONLY MODE: this server blocks every create, update, send and delete; use reads and searches only." : ""}`
     }
   );
   registerCuratedTools(server);
